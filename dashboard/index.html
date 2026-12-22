@@ -1,0 +1,955 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitor Gas ESP32</title>
+<style>
+:root {
+  color-scheme: light;
+  --bg: #f5f6f8; --surface: #ffffff; --surface-2: #f8f9fa; --border: #e3e5e9;
+  --text: #191919; --text-2: #666666; --grid: #eceef1;
+  --series: #257de0; --accent: #257de0; --accent-text: #ffffff;
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+  --good-ink: #006c10; --warning-ink: #8a5a00; --critical-ink: #b3261e; --info: #6a6f78;
+  --radius: 10px; --shadow: 0 1px 2px rgba(0,0,0,.04);
+}
+@media (prefers-color-scheme: dark) {
+  :root:where(:not([data-theme="light"])) {
+    color-scheme: dark;
+    --bg: #111111; --surface: #191919; --surface-2: #1f1f1f; --border: #2e2e2e;
+    --text: #efefef; --text-2: #9c9c9c; --grid: #272727;
+    --series: #338ced; --accent: #338ced;
+    --good-ink: #4cd463; --warning-ink: #fbb315; --critical-ink: #ff7b7b; --info: #9ca1aa;
+    --shadow: none;
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #111111; --surface: #191919; --surface-2: #1f1f1f; --border: #2e2e2e;
+  --text: #efefef; --text-2: #9c9c9c; --grid: #272727;
+  --series: #338ced; --accent: #338ced;
+  --good-ink: #4cd463; --warning-ink: #fbb315; --critical-ink: #ff7b7b; --info: #9ca1aa;
+  --shadow: none;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, sans-serif; }
+button, select, input { font: inherit; color: inherit; }
+.wrap { max-width: 1280px; margin: 0 auto; padding: 20px 24px 40px; }
+
+/* header */
+header { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 20px; }
+.brand h1 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -.01em; }
+.brand p { margin: 2px 0 0; color: var(--text-2); font-size: 13px; }
+.toolbar { margin-left: auto; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.btn { border: 1px solid var(--border); background: var(--surface); border-radius: 8px;
+  padding: 7px 14px; cursor: pointer; white-space: nowrap; }
+.btn:hover { background: var(--surface-2); }
+.btn:disabled { opacity: .45; cursor: default; }
+.btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
+.btn.primary:hover { filter: brightness(1.06); }
+.btn.ghost { border-color: transparent; background: transparent; }
+.btn.icon { padding: 7px 10px; }
+select.btn { padding-right: 8px; }
+.pill { display: inline-flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 999px;
+  background: var(--surface); border: 1px solid var(--border); font-size: 13px; }
+.dot { width: 8px; height: 8px; border-radius: 50%; background: var(--info); flex: none; }
+.dot.good { background: var(--good); box-shadow: 0 0 0 3px color-mix(in srgb, var(--good) 22%, transparent); }
+.dot.warning { background: var(--warning); }
+.dot.critical { background: var(--critical); }
+
+.banner { border: 1px solid var(--border); border-left: 4px solid var(--warning); background: var(--surface);
+  padding: 12px 16px; border-radius: var(--radius); margin-bottom: 16px; display: none; }
+.banner.show { display: block; }
+.banner.error { border-left-color: var(--critical); }
+.banner strong { display: block; margin-bottom: 2px; }
+
+/* cards */
+.card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); }
+.label { color: var(--text-2); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.hero { display: grid; grid-template-columns: 1.4fr 1.2fr 1fr 1.3fr; gap: 12px; margin-bottom: 20px; }
+.hero .card { padding: 16px 18px; min-height: 118px; display: flex; flex-direction: column; gap: 6px; }
+.status-main { display: flex; align-items: center; gap: 12px; margin-top: 4px; }
+.badge-icon { width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; flex: none;
+  font-weight: 700; font-size: 18px; color: #fff; background: var(--info); }
+.badge-icon.good { background: var(--good); }
+.badge-icon.warning { background: var(--warning); color: #191919; }
+.badge-icon.critical { background: var(--critical); }
+.big { font-size: 26px; font-weight: 650; letter-spacing: -.01em; line-height: 1.1; }
+.sub { color: var(--text-2); font-size: 13px; }
+.card.status-card.good { border-left: 4px solid var(--good); }
+.card.status-card.warning { border-left: 4px solid var(--warning); }
+.card.status-card.critical { border-left: 4px solid var(--critical); }
+.card.status-card.critical .big { color: var(--critical-ink); }
+.progress { height: 6px; border-radius: 3px; background: var(--grid); overflow: hidden; margin-top: auto; }
+.progress > div { height: 100%; width: 0; background: var(--series); border-radius: 3px; transition: width .4s; }
+.kv { display: grid; grid-template-columns: 1fr auto; gap: 4px 12px; font-size: 13px; margin-top: 2px; }
+.kv span:nth-child(odd) { color: var(--text-2); }
+.kv span:nth-child(even) { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.kv .warn { color: var(--warning-ink); }
+
+/* filter row */
+.filters { display: flex; align-items: center; gap: 10px; margin-bottom: 12px; flex-wrap: wrap; }
+.seg { display: inline-flex; border: 1px solid var(--border); border-radius: 8px; overflow: hidden; background: var(--surface); }
+.seg button { border: 0; background: transparent; padding: 6px 12px; cursor: pointer; border-right: 1px solid var(--border); }
+.seg button:last-child { border-right: 0; }
+.seg button[aria-pressed="true"] { background: var(--text); color: var(--surface); font-weight: 600; }
+.filters .spacer { flex: 1; }
+
+/* charts */
+.charts:empty { display: none; }
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 20px; }
+.chart-card { padding: 14px 16px 10px; position: relative; }
+.chart-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+.chart-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+.chart-head .note { color: var(--text-2); font-size: 12px; }
+.chart-value { margin-left: auto; font-size: 22px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.chart-value small { font-size: 13px; color: var(--text-2); font-weight: 500; margin-left: 3px; }
+.chart-stats { display: flex; gap: 16px; color: var(--text-2); font-size: 12px; margin: 2px 0 6px; font-variant-numeric: tabular-nums; }
+.chart-stats b { color: var(--text); font-weight: 600; }
+.plot { position: relative; height: 170px; }
+.plot canvas { width: 100%; height: 100%; display: block; outline: none; border-radius: 6px; }
+.plot canvas:focus-visible { box-shadow: 0 0 0 2px var(--accent); }
+.tip { position: absolute; pointer-events: none; background: var(--surface); border: 1px solid var(--border);
+  border-radius: 8px; padding: 6px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.12);
+  white-space: nowrap; display: none; z-index: 2; }
+.tip strong { display: block; font-size: 14px; font-variant-numeric: tabular-nums; }
+.tip span { color: var(--text-2); }
+.tip .key { display: inline-block; width: 12px; height: 2px; background: var(--series); vertical-align: middle; margin-right: 6px; }
+
+.empty { padding: 28px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; margin-bottom: 20px; }
+.empty h2 { margin: 0 0 8px; font-size: 16px; }
+.empty ol { margin: 0; padding-left: 20px; }
+.empty li { margin-bottom: 6px; }
+.empty code, .mono { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12.5px; }
+.empty pre { margin: 8px 0 0; background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 10px 12px; overflow-x: auto; }
+
+/* bottom panel */
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding: 0 12px; align-items: center; }
+.tabs button { border: 0; background: none; padding: 12px 12px 10px; cursor: pointer; color: var(--text-2);
+  border-bottom: 2px solid transparent; margin-bottom: -1px; font-weight: 600; }
+.tabs button[aria-selected="true"] { color: var(--text); border-bottom-color: var(--text); }
+.tabs .count { font-weight: 500; color: var(--text-2); margin-left: 4px; }
+.tabs .tools { margin-left: auto; display: flex; gap: 8px; align-items: center; font-size: 13px; color: var(--text-2); }
+.tabs input[type=search] { border: 1px solid var(--border); background: var(--surface); border-radius: 6px; padding: 4px 8px; width: 180px; }
+.pane { display: none; height: 320px; overflow: auto; }
+.pane.show { display: block; }
+.log { font-family: Consolas, "Cascadia Mono", monospace; font-size: 12.5px; padding: 8px 0; }
+.log div { padding: 1px 16px 1px 13px; white-space: pre-wrap; word-break: break-all; border-left: 3px solid transparent; }
+.log div:hover { background: var(--surface-2); }
+.log time { color: var(--text-2); margin-right: 10px; }
+.log .ev { font-weight: 600; border-left-color: var(--series); }
+.log .bad { border-left-color: var(--warning); }
+.log .data { color: var(--text-2); }
+.log .sys { color: var(--text-2); font-style: italic; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 14px; text-align: right; border-bottom: 1px solid var(--grid); white-space: nowrap; }
+th { position: sticky; top: 0; background: var(--surface); color: var(--text-2); font-weight: 600; font-size: 12px; }
+th:first-child, td:first-child, th:nth-child(2), td:nth-child(2) { text-align: left; }
+.events { list-style: none; margin: 0; padding: 6px 0; }
+.events li { display: flex; gap: 12px; padding: 8px 16px; border-bottom: 1px solid var(--grid); align-items: baseline; }
+.events time { color: var(--text-2); font-size: 12px; font-variant-numeric: tabular-nums; flex: none; width: 64px; }
+.tag { font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 4px; flex: none; border: 1px solid var(--border); }
+.tag.good { color: var(--good-ink); border-color: color-mix(in srgb, var(--good) 50%, transparent); }
+.tag.warning { color: var(--warning-ink); border-color: color-mix(in srgb, var(--warning) 60%, transparent); }
+.tag.critical { color: var(--critical-ink); border-color: color-mix(in srgb, var(--critical) 50%, transparent); }
+.muted-center { color: var(--text-2); text-align: center; padding: 40px 16px; }
+footer { color: var(--text-2); font-size: 12px; margin-top: 16px; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.demo-flag { display: none; font-size: 12px; font-weight: 700; padding: 3px 8px; border-radius: 4px;
+  background: color-mix(in srgb, var(--warning) 25%, transparent); color: var(--warning-ink); }
+.demo .demo-flag { display: inline-block; }
+
+@media (max-width: 1000px) { .hero { grid-template-columns: 1fr 1fr; } .charts { grid-template-columns: 1fr; } .empty { grid-template-columns: 1fr; } }
+@media (max-width: 560px) { .hero { grid-template-columns: 1fr; } .wrap { padding: 14px; } }
+@media (forced-colors: active) { .dot, .badge-icon { border: 1px solid CanvasText; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <h1>Monitor Gas ESP32 <span class="demo-flag">MODE DEMO · DATA SIMULASI</span></h1>
+      <p>MQ2 (CH₄ / LPG) · DHT22 (suhu &amp; kelembapan) · dibaca lewat kabel USB</p>
+    </div>
+    <div class="toolbar">
+      <span class="pill" id="connPill"><span class="dot" id="connDot"></span><span id="connText">Belum terhubung</span></span>
+      <select class="btn" id="baud" title="Kecepatan Serial (harus sama dengan Serial.begin)">
+        <option>9600</option><option>57600</option><option selected>115200</option><option>230400</option><option>460800</option><option>921600</option>
+      </select>
+      <button class="btn primary" id="connectBtn">Hubungkan ESP32</button>
+      <button class="btn" id="resetBtn" disabled title="Restart ESP32 (pemanasan MQ2 diulang dari awal)">Restart ESP32</button>
+      <button class="btn" id="demoBtn" title="Coba dashboard tanpa ESP32">Demo</button>
+      <button class="btn icon ghost" id="themeBtn" title="Ganti tema terang/gelap" aria-label="Ganti tema">◐</button>
+    </div>
+  </header>
+
+  <div class="banner error" id="unsupported">
+    <strong>Browser ini tidak bisa membaca port USB.</strong>
+    Buka dashboard dengan Microsoft Edge atau Google Chrome (klik dua kali MONITOR-ESP32.bat).
+  </div>
+  <div class="banner" id="msg"><strong id="msgTitle"></strong><span id="msgBody"></span></div>
+
+  <section class="hero" aria-label="Ringkasan">
+    <div class="card status-card" id="statusCard">
+      <span class="label">Status gas</span>
+      <div class="status-main">
+        <div class="badge-icon" id="statusIcon" aria-hidden="true">–</div>
+        <div><div class="big" id="statusText">Belum ada data</div><div class="sub" id="statusDesc">Hubungkan ESP32 untuk mulai</div></div>
+      </div>
+    </div>
+    <div class="card">
+      <span class="label">Tahap pengukuran</span>
+      <div class="big" id="stageText" style="font-size:20px">–</div>
+      <div class="sub" id="stageDesc">&nbsp;</div>
+      <div class="progress" aria-hidden="true"><div id="stageBar"></div></div>
+    </div>
+    <div class="card">
+      <span class="label">Kalibrasi R0</span>
+      <div class="big" id="r0Text">–</div>
+      <div class="sub" id="r0Desc">Tahan tombol BOOT 8 detik di udara bersih untuk kalibrasi ulang</div>
+    </div>
+    <div class="card">
+      <span class="label">Kesehatan data</span>
+      <div class="kv">
+        <span>Data terakhir</span><span id="hAge">–</span>
+        <span>Laju</span><span id="hRate">–</span>
+        <span>Baris diterima</span><span id="hLines">0</span>
+        <span>Gagal baca DHT22</span><span id="hDht">0</span>
+      </div>
+    </div>
+  </section>
+
+  <div class="filters" role="toolbar" aria-label="Rentang waktu grafik">
+    <span class="label">Rentang</span>
+    <div class="seg" id="range">
+      <button data-min="5">5 menit</button><button data-min="15" aria-pressed="true">15 menit</button><button data-min="60">1 jam</button><button data-min="0">Semua</button>
+    </div>
+    <span class="spacer"></span>
+    <button class="btn" id="csvBtn" disabled>Ekspor CSV</button>
+    <button class="btn" id="clearBtn" disabled>Hapus data</button>
+  </div>
+
+  <section class="card empty" id="empty">
+    <div>
+      <h2>Belum ada data masuk</h2>
+      <ol>
+        <li>Tutup jendela uploader kalau masih terbuka (port USB hanya bisa dipakai satu aplikasi).</li>
+        <li>Colokkan ESP32 dengan kabel USB data.</li>
+        <li>Klik <b>Hubungkan ESP32</b>, pilih port yang bertuliskan CP210x, CH340 atau USB Serial, lalu klik Connect.</li>
+        <li>Data muncul tiap 2 detik. Setelah menyala, MQ2 memanas 60 detik dulu.</li>
+      </ol>
+      <p class="sub">Ingin melihat tampilannya dulu? Klik <b>Demo</b> (data simulasi).</p>
+    </div>
+    <div>
+      <h2>Format yang dibaca</h2>
+      <p class="sub" style="margin:0">Baris dari program MonitorGas dikenali otomatis:</p>
+      <pre class="mono">T:27.4C RH:65.2% | V:0.81 Rs/R0:9.10 | CH4:10 LPG:4 ppm | AMAN</pre>
+      <p class="sub" style="margin:10px 0 0">Program lain juga bisa, asal mencetak pasangan <code>nama:nilai</code> atau JSON per baris, misalnya <code>{"suhu":27.4,"gas":312}</code>.</p>
+    </div>
+  </section>
+
+  <section class="charts" id="charts" aria-label="Grafik sensor"></section>
+
+  <section class="card">
+    <div class="tabs" role="tablist">
+      <button role="tab" aria-selected="true" data-pane="paneLog">Serial monitor<span class="count" id="cLog"></span></button>
+      <button role="tab" aria-selected="false" data-pane="paneEvents">Kejadian<span class="count" id="cEvents"></span></button>
+      <button role="tab" aria-selected="false" data-pane="paneTable">Tabel data<span class="count" id="cRows"></span></button>
+      <div class="tools" id="logTools">
+        <input type="search" id="logFilter" placeholder="Cari di log…" aria-label="Cari di log">
+        <label><input type="checkbox" id="showData" checked> baris data</label>
+        <label><input type="checkbox" id="autoScroll" checked> gulir otomatis</label>
+        <button class="btn" id="logClear" style="padding:3px 10px">Bersihkan</button>
+      </div>
+    </div>
+    <div class="pane show log" id="paneLog" role="tabpanel"></div>
+    <div class="pane" id="paneEvents" role="tabpanel"><ul class="events" id="eventList"></ul></div>
+    <div class="pane" id="paneTable" role="tabpanel"></div>
+  </section>
+
+  <footer>
+    <span>Klik <b>Putuskan</b> sebelum meng-upload program baru, agar port USB tidak bentrok.</span>
+    <span>CH₄ dan LPG adalah perkiraan dari kurva datasheet MQ2, bukan alat ukur terkalibrasi.</span>
+  </footer>
+</div>
+
+<script>
+"use strict";
+// ------------------------------------------------------------------ konfigurasi
+const META = {
+  "CH4":   { name: "CH₄ (perkiraan)", unit: "ppm", dec: 0 },
+  "Rs/R0": { name: "Rasio Rs/R0", unit: "", dec: 2, note: "makin kecil = makin banyak gas",
+             refs: [{ v: 5, label: "Waspada < 5", level: "warning" }, { v: 2, label: "Bahaya < 2", level: "critical" }] },
+  "T":     { name: "Suhu", unit: "°C", dec: 1 },
+  "RH":    { name: "Kelembapan", unit: "%", dec: 1 },
+  "LPG":   { name: "LPG (perkiraan)", unit: "ppm", dec: 0 },
+  "V":     { name: "Tegangan sensor MQ2", unit: "V", dec: 2 },
+};
+const ORDER = ["CH4", "Rs/R0", "T", "RH", "LPG", "V"];
+const STATUS = {
+  AMAN:    { level: "good",     icon: "✓", label: "Aman",      desc: "Kadar gas normal (Rs/R0 ≥ 5)" },
+  WASPADA: { level: "warning",  icon: "!", label: "Waspada",   desc: "Rs/R0 di bawah 5: ada gas terdeteksi" },
+  BAHAYA:  { level: "critical", icon: "✕", label: "Bahaya",    desc: "Rs/R0 di bawah 2: periksa sumber gas, buka ventilasi" },
+  PANAS:   { level: "info",     icon: "…", label: "Pemanasan", desc: "Sensor MQ2 memanas, nilai gas belum valid" },
+  KALIB:   { level: "info",     icon: "?", label: "Perlu kalibrasi", desc: "R0 belum ada: kalibrasi di udara bersih" },
+};
+const WARMUP_MS = 61500, STAB_TIMEOUT_MS = 20 * 60000, MAX_POINTS = 50000, MAX_LOG = 2000, STALE_MS = 6000;
+const USB_NAMES = { 0x10c4: "CP210x", 0x1a86: "CH340/CH9102", 0x303a: "USB bawaan ESP32", 0x0403: "FTDI", 0x067b: "PL2303" };
+
+// ------------------------------------------------------------------ status aplikasi
+const $ = (id) => document.getElementById(id);
+const S = {
+  metrics: new Map(), rows: [], events: [], lines: 0, dhtFail: 0,
+  r0: null, status: null, stage: null, variasi: null, bootT: null, stageT: null,
+  lastDataT: 0, recent: [], windowMin: 15, hoverT: null,
+};
+const fmtCache = {};
+function fmt(v, dec) {
+  if (v == null || !isFinite(v)) return "–";
+  const f = fmtCache[dec] || (fmtCache[dec] = new Intl.NumberFormat("id-ID", { minimumFractionDigits: dec, maximumFractionDigits: dec }));
+  return f.format(v);
+}
+const clock = (t) => new Date(t).toLocaleTimeString("id-ID", { hour12: false });
+const metaOf = (key) => META[key] || { name: key, unit: "", dec: 2 };
+
+// ------------------------------------------------------------------ parsing baris serial
+const BOOT_NOISE = /^(ets |rst:|configsip|clk_drv|mode:|load:|entry |ho \d|E \(\d|W \(\d|I \(\d|ESP-ROM|Build:|SPIWP|Saved PC)/;
+const PAIR = /(?:^|[\s|,;])([A-Za-z][\w\/.]*)\s*[:=]\s*(-?\d+(?:\.\d+)?|nan|-?inf)[%°A-Za-z]{0,4}(?![\w.:])/gi;
+
+function handleLine(raw, t = Date.now()) {
+  const line = raw.replace(/[\x00-\x08\x0b-\x1f]/g, "").trimEnd();
+  if (!line.trim()) return;
+  S.lines++;
+  S.recent.push(t);
+  let kind = "";
+  let m;
+  if ((m = line.match(/^R0 tersimpan:\s*(-?[\d.]+)/))) {
+    S.r0 = parseFloat(m[1]); S.bootT = t; setStage("warmup", t);
+    addEvent(t, "info", "ESP32 menyala", S.r0 > 0 ? `R0 tersimpan ${fmt(S.r0, 3)} kΩ` : "R0 belum ada, kalibrasi otomatis setelah pemanasan");
+    kind = "ev";
+  } else if (/^Kalibrasi R0 dimulai/.test(line)) {
+    setStage("kalibrasi", t); addEvent(t, "info", "Kalibrasi R0 dimulai", "pastikan udara bersih"); kind = "ev";
+  } else if ((m = line.match(/^R0 = (-?[\d.]+)/))) {
+    S.r0 = parseFloat(m[1]); setStage("menunggu", t); S.variasi = null;
+    addEvent(t, "good", "Kalibrasi selesai", `R0 = ${fmt(S.r0, 3)} kΩ`); kind = "ev";
+  } else if ((m = line.match(/^Cek stabil:.*\(([\d.]+|nan)%\)/i))) {
+    S.variasi = parseFloat(m[1]); if (S.stage !== "stabil" && S.stage !== "timeout") setStage("menunggu", t); kind = "ev";
+  } else if (/^>>> CH4 STABIL/.test(line)) {
+    setStage("stabil", t); addEvent(t, "good", "CH₄ stabil", "data siap diambil"); kind = "ev";
+  } else if (/^>>> Batas waktu/.test(line)) {
+    setStage("timeout", t); addEvent(t, "warning", "Batas 20 menit tercapai", "CH₄ belum stabil, data tetap ditampilkan"); kind = "ev";
+  } else if (/^Gagal baca DHT/.test(line)) {
+    S.dhtFail++;
+    const last = S.events[S.events.length - 1];
+    if (last && last.title.startsWith("Gagal baca DHT22") && t - last.t < 60000) { last.n++; last.t = t; last.desc = `${last.n}× dalam 1 menit terakhir: cek kabel data DHT22 (GPIO 4)`; renderEvents(); }
+    else addEvent(t, "warning", "Gagal baca DHT22", "cek kabel data DHT22 (GPIO 4)");
+    kind = "bad";
+  } else if (!BOOT_NOISE.test(line)) {
+    kind = parseData(line, t) ? "data" : "";
+  } else kind = "sys";
+  addLog(t, line, kind);
+  dirty = true;
+}
+
+function parseData(line, t) {
+  const vals = {};
+  let status = null, n = 0;
+  const s = line.trim();
+  if (s.startsWith("{")) {
+    try {
+      const flat = (obj, pre) => { for (const [k, v] of Object.entries(obj)) {
+        const key = pre ? pre + "." + k : k;
+        if (typeof v === "number") { vals[key] = v; n++; }
+        else if (typeof v === "boolean") { vals[key] = v ? 1 : 0; n++; }
+        else if (typeof v === "string" && /^status$/i.test(k)) status = v.toUpperCase();
+        else if (v && typeof v === "object" && !Array.isArray(v)) flat(v, key);
+      } };
+      flat(JSON.parse(s), "");
+    } catch (e) { return false; }
+  } else {
+    PAIR.lastIndex = 0;
+    let m;
+    while ((m = PAIR.exec(s))) {
+      const v = parseFloat(m[2]);
+      vals[m[1]] = isFinite(v) ? v : null; n++;
+    }
+    const seg = s.split("|").pop().trim();
+    if (/^[A-Z]{3,}$/.test(seg)) status = seg;
+    if (!n && /^-?\d+(\.\d+)?([\s,;\t]+-?\d+(\.\d+)?)*$/.test(s)) {  // gaya Serial Plotter: angka saja
+      s.split(/[\s,;\t]+/).forEach((x, i) => { vals["Kolom " + (i + 1)] = parseFloat(x); n++; });
+    }
+  }
+  if (!n) return false;
+  for (const [key, v] of Object.entries(vals)) {
+    let mm = S.metrics.get(key);
+    if (!mm) { mm = { key, pts: [] }; S.metrics.set(key, mm); chartsDirty = true; }
+    mm.pts.push({ t, v });
+    if (mm.pts.length > MAX_POINTS) mm.pts.splice(0, mm.pts.length - MAX_POINTS);
+  }
+  if (status) {
+    if (status !== S.status && S.status && STATUS[status] && STATUS[S.status]) {
+      const st = STATUS[status];
+      if (st.level === "warning" || st.level === "critical" || (st.level === "good" && STATUS[S.status].level !== "info"))
+        addEvent(t, st.level, `Status gas: ${st.label}`, `Rs/R0 ${fmt(vals["Rs/R0"], 2)}, CH₄ ${fmt(vals["CH4"], 0)} ppm`);
+    }
+    S.status = status;
+    if (status === "PANAS" && !S.stage) setStage("warmup", t);
+    if (status !== "PANAS" && status !== "KALIB" && (!S.stage || S.stage === "warmup")) setStage("menunggu", t);
+  }
+  S.rows.push({ t, vals, status });
+  if (S.rows.length > MAX_POINTS) S.rows.splice(0, S.rows.length - MAX_POINTS);
+  S.lastDataT = t;
+  return true;
+}
+
+function setStage(stage, t) { if (S.stage !== stage) { S.stage = stage; S.stageT = t; } }
+
+// ------------------------------------------------------------------ log & kejadian
+const logEl = $("paneLog");
+function addLog(t, text, kind) {
+  const div = document.createElement("div");
+  if (kind) div.className = kind;
+  const tm = document.createElement("time");
+  tm.textContent = clock(t);
+  div.append(tm, document.createTextNode(text));
+  div.dataset.text = text.toLowerCase();
+  applyLogFilter(div);
+  logEl.append(div);
+  while (logEl.childElementCount > MAX_LOG) logEl.firstElementChild.remove();
+  if ($("autoScroll").checked) logEl.scrollTop = logEl.scrollHeight;
+}
+function applyLogFilter(div) {
+  const q = $("logFilter").value.trim().toLowerCase();
+  const hideData = !$("showData").checked && div.classList.contains("data");
+  div.hidden = hideData || (q && !div.dataset.text.includes(q));
+}
+function sysLog(text) { addLog(Date.now(), text, "sys"); }
+function addEvent(t, level, title, desc) {
+  S.events.push({ t, level, title, desc, n: 1 });
+  if (S.events.length > 500) S.events.shift();
+  renderEvents();
+  if (level === "critical") beep();
+}
+const TAGS = { good: "OK", warning: "PERHATIAN", critical: "BAHAYA", info: "INFO" };
+function renderEvents() {
+  const ul = $("eventList");
+  ul.replaceChildren();
+  if (!S.events.length) { const li = document.createElement("li"); li.className = "muted-center"; li.textContent = "Belum ada kejadian."; ul.append(li); }
+  for (const e of [...S.events].reverse()) {
+    const li = document.createElement("li");
+    const tm = document.createElement("time"); tm.textContent = clock(e.t);
+    const tag = document.createElement("span"); tag.className = "tag " + e.level; tag.textContent = TAGS[e.level] || "INFO";
+    const body = document.createElement("div");
+    const b = document.createElement("b"); b.textContent = e.title;
+    const d = document.createElement("div"); d.className = "sub"; d.textContent = e.desc || "";
+    body.append(b, d);
+    li.append(tm, tag, body);
+    ul.append(li);
+  }
+  $("cEvents").textContent = S.events.length ? ` ${S.events.length}` : "";
+}
+let audioCtx = null;
+function beep() {
+  try {
+    audioCtx = audioCtx || new AudioContext();
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.frequency.value = 880; g.gain.value = 0.08; o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.25);
+  } catch (e) {}
+}
+
+// ------------------------------------------------------------------ grafik (canvas, tanpa library)
+const charts = new Map();
+let dirty = true, chartsDirty = true;
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function buildCharts() {
+  chartsDirty = false;
+  const keys = [...S.metrics.keys()].sort((a, b) => {
+    const ia = ORDER.indexOf(a), ib = ORDER.indexOf(b);
+    return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+  });
+  const box = $("charts");
+  for (const key of keys) {
+    if (charts.has(key)) continue;
+    const meta = metaOf(key);
+    const card = document.createElement("article");
+    card.className = "card chart-card";
+    const head = document.createElement("div"); head.className = "chart-head";
+    const h3 = document.createElement("h3"); h3.textContent = meta.name;
+    const note = document.createElement("span"); note.className = "note"; note.textContent = meta.note || "";
+    const val = document.createElement("div"); val.className = "chart-value";
+    head.append(h3, note, val);
+    const stats = document.createElement("div"); stats.className = "chart-stats";
+    const plot = document.createElement("div"); plot.className = "plot";
+    const canvas = document.createElement("canvas"); canvas.tabIndex = 0;
+    canvas.setAttribute("role", "img"); canvas.setAttribute("aria-label", "Grafik " + meta.name + ". Gunakan panah kiri/kanan untuk membaca nilai.");
+    const tip = document.createElement("div"); tip.className = "tip";
+    plot.append(canvas, tip);
+    card.append(head, stats, plot);
+    const c = { key, meta, card, val, stats, canvas, tip, hoverIdx: null, view: null };
+    canvas.addEventListener("pointermove", (e) => { const r = canvas.getBoundingClientRect(); hoverAt(c, e.clientX - r.left); });
+    canvas.addEventListener("pointerleave", () => { S.hoverT = null; dirty = true; });
+    canvas.addEventListener("focus", () => { const p = visible(c.key); if (p.length) { S.hoverT = p[p.length - 1].t; dirty = true; } });
+    canvas.addEventListener("blur", () => { S.hoverT = null; dirty = true; });
+    canvas.addEventListener("keydown", (e) => {
+      if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+      e.preventDefault();
+      const p = visible(c.key); if (!p.length) return;
+      let i = p.findIndex((q) => q.t >= (S.hoverT ?? Infinity)); if (i < 0) i = p.length - 1;
+      i = Math.max(0, Math.min(p.length - 1, i + (e.key === "ArrowRight" ? 1 : -1)));
+      S.hoverT = p[i].t; dirty = true;
+    });
+    charts.set(key, c);
+  }
+  box.replaceChildren(...keys.map((k) => charts.get(k).card));
+}
+
+function timeDomain() {
+  const now = S.rows.length ? Math.max(Date.now(), S.lastDataT) : Date.now();
+  const first = S.rows.length ? S.rows[0].t : now - 60000;
+  // selama data belum sepanjang rentang, grafik dimulai dari data pertama (min. 1 menit)
+  if (S.windowMin) return [Math.min(now - 60000, Math.max(now - S.windowMin * 60000, first)), now];
+  return [first, Math.max(now, first + 30000)];
+}
+function visible(key) {
+  const pts = S.metrics.get(key)?.pts || [];
+  const [t0] = timeDomain();
+  let lo = 0, hi = pts.length;
+  while (lo < hi) { const mid = (lo + hi) >> 1; if (pts[mid].t < t0) lo = mid + 1; else hi = mid; }
+  return pts.slice(lo);
+}
+function niceTicks(min, max, count = 4) {
+  const span = max - min || 1, step0 = span / count, mag = Math.pow(10, Math.floor(Math.log10(step0)));
+  const step = [1, 2, 2.5, 5, 10].map((f) => f * mag).find((s) => span / s <= count) || 10 * mag;
+  const ticks = [];
+  for (let v = Math.ceil(min / step) * step; v <= max + step * 1e-6; v += step) ticks.push(+v.toPrecision(10));
+  return { ticks, step };
+}
+function decimalsFor(step) {
+  for (let d = 0; d <= 3; d++) if (Math.abs(Math.round(step * 10 ** d) - step * 10 ** d) < 1e-6) return d;
+  return 3;
+}
+function hoverAt(c, x) {
+  if (!c.view) return;
+  const { t0, t1, L, W } = c.view;
+  const t = t0 + ((x - L) / W) * (t1 - t0);
+  const p = visible(c.key);
+  if (!p.length) return;
+  let best = p[0];
+  for (const q of p) if (Math.abs(q.t - t) < Math.abs(best.t - t)) best = q;
+  S.hoverT = best.t; S.hoverKey = c.key; dirty = true;
+}
+
+function drawChart(c, colors) {
+  const { canvas, meta } = c;
+  const dpr = window.devicePixelRatio || 1;
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  if (!w || !h) return;
+  if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+  const g = canvas.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, w, h);
+  const pts = visible(c.key);
+  const [t0, t1] = timeDomain();
+  const vals = pts.map((p) => p.v).filter((v) => v != null && isFinite(v));
+
+  // header: nilai terkini + ringkasan rentang
+  const last = [...pts].reverse().find((p) => p.v != null);
+  c.val.replaceChildren(document.createTextNode(last ? fmt(last.v, meta.dec) : "–"));
+  if (meta.unit) { const sm = document.createElement("small"); sm.textContent = meta.unit; c.val.append(sm); }
+  const mn = vals.length ? Math.min(...vals) : null, mx = vals.length ? Math.max(...vals) : null;
+  const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
+  c.stats.replaceChildren(...[["Min", mn], ["Rata-rata", avg], ["Maks", mx]].map(([l, v]) => {
+    const s = document.createElement("span"); const b = document.createElement("b");
+    b.textContent = fmt(v, meta.dec); s.append(l + " ", b); return s;
+  }));
+
+  const L = 46, R = 12, T = 10, B = 22, W = w - L - R, H = h - T - B;
+  c.view = { t0, t1, L, W };
+  let lo = vals.length ? mn : 0, hi = vals.length ? mx : 1;
+  for (const r of meta.refs || []) if (vals.length && r.v >= lo - (hi - lo) * 1.5 && r.v <= hi + (hi - lo) * 1.5 + 1) { lo = Math.min(lo, r.v); hi = Math.max(hi, r.v); }
+  if (hi - lo < 1e-9) { const pad = Math.abs(hi) * 0.1 || 1; lo -= pad; hi += pad; }
+  const pad = (hi - lo) * 0.1; lo -= pad; hi += pad;
+  if (mn != null && mn >= 0 && lo < 0) lo = 0;
+  const { ticks } = niceTicks(lo, hi);
+  lo = Math.min(lo, ticks[0]); hi = Math.max(hi, ticks[ticks.length - 1]);
+  const X = (t) => L + ((t - t0) / (t1 - t0)) * W;
+  const Y = (v) => T + (1 - (v - lo) / (hi - lo)) * H;
+
+  // grid & sumbu
+  g.font = "11px Segoe UI, system-ui, sans-serif";
+  g.lineWidth = 1; g.strokeStyle = colors.grid; g.fillStyle = colors.text2;
+  g.textAlign = "right"; g.textBaseline = "middle";
+  const tickDec = decimalsFor(ticks.length > 1 ? ticks[1] - ticks[0] : 1);
+  for (const v of ticks) {
+    const y = Math.round(Y(v)) + 0.5;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + W, y); g.stroke();
+    g.fillText(fmt(v, tickDec), L - 8, y);
+  }
+  g.textAlign = "center"; g.textBaseline = "top";
+  const span = t1 - t0, nX = Math.max(2, Math.min(5, Math.floor(W / 110)));
+  for (let i = 0; i <= nX; i++) {
+    const t = t0 + (span * i) / nX;
+    const lbl = span > 3 * 3600e3 ? new Date(t).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" }) : clock(t);
+    g.textAlign = i === 0 ? "left" : i === nX ? "right" : "center";
+    g.fillText(lbl, X(t), T + H + 6);
+  }
+
+  // garis acuan (batas status)
+  for (const r of meta.refs || []) {
+    if (r.v < lo || r.v > hi) continue;
+    const y = Math.round(Y(r.v)) + 0.5;
+    g.save(); g.setLineDash([4, 4]); g.strokeStyle = colors[r.level]; g.lineWidth = 1.5;
+    g.beginPath(); g.moveTo(L, y); g.lineTo(L + W, y); g.stroke(); g.restore();
+    g.fillStyle = colors.text2; g.textAlign = "left"; g.textBaseline = "bottom";
+    g.fillText(r.label, L + 6, y - 3);
+  }
+
+  // garis data (putus bila ada celah > 10 detik atau nilai kosong)
+  g.save();
+  g.beginPath(); g.rect(L, T - 6, W, H + 12); g.clip();
+  g.strokeStyle = colors.series; g.lineWidth = 2; g.lineJoin = "round"; g.lineCap = "round";
+  g.beginPath();
+  let pen = false, prevT = 0;
+  for (const p of pts) {
+    if (p.v == null) { pen = false; continue; }
+    if (pen && p.t - prevT > 10000) pen = false;
+    const x = X(p.t), y = Y(p.v);
+    pen ? g.lineTo(x, y) : g.moveTo(x, y);
+    pen = true; prevT = p.t;
+  }
+  g.stroke();
+  const dot = (p) => { g.beginPath(); g.arc(X(p.t), Y(p.v), 4, 0, Math.PI * 2); g.fillStyle = colors.series; g.fill(); g.lineWidth = 2; g.strokeStyle = colors.surface; g.stroke(); };
+  if (last && last.t >= t0) dot(last);
+  g.restore();
+
+  // crosshair (selaras di semua grafik) + tooltip pada grafik yang disorot
+  c.tip.style.display = "none";
+  if (S.hoverT != null && S.hoverT >= t0) {
+    const x = Math.round(X(S.hoverT)) + 0.5;
+    g.strokeStyle = colors.text2; g.lineWidth = 1;
+    g.beginPath(); g.moveTo(x, T); g.lineTo(x, T + H); g.stroke();
+    let near = null;
+    for (const p of pts) if (p.v != null && (!near || Math.abs(p.t - S.hoverT) < Math.abs(near.t - S.hoverT))) near = p;
+    if (near && Math.abs(near.t - S.hoverT) < 5000) {
+      dot(near);
+      const isFocus = S.hoverKey === c.key || document.activeElement === c.canvas;
+      if (isFocus) {
+        c.tip.replaceChildren();
+        const st = document.createElement("strong"); st.textContent = fmt(near.v, meta.dec) + (meta.unit ? " " + meta.unit : "");
+        const k = document.createElement("i"); k.className = "key";
+        const sp = document.createElement("span"); sp.append(k, document.createTextNode(meta.name + " · " + clock(near.t)));
+        c.tip.append(st, sp);
+        c.tip.style.display = "block";
+        const tw = c.tip.offsetWidth;
+        c.tip.style.left = Math.min(w - tw - 4, Math.max(4, X(near.t) + 12)) + "px";
+        c.tip.style.top = Math.max(0, Y(near.v) - 52) + "px";
+      }
+    }
+  }
+}
+
+// ------------------------------------------------------------------ ringkasan atas
+function renderSummary(now) {
+  const st = STATUS[S.status];
+  const card = $("statusCard"), icon = $("statusIcon");
+  card.className = "card status-card " + (st ? st.level : "");
+  icon.className = "badge-icon " + (st ? st.level : "");
+  icon.textContent = st ? st.icon : "–";
+  $("statusText").textContent = st ? st.label : (S.status || "Belum ada data");
+  $("statusDesc").textContent = st ? st.desc : (port || demoTimer ? "Menunggu data dari ESP32…" : "Hubungkan ESP32 untuk mulai");
+
+  let text = "–", desc = "\u00a0", pct = 0;
+  if (S.stage === "warmup") {
+    text = "Pemanasan sensor";
+    if (S.bootT) { const left = Math.max(0, WARMUP_MS - (now - S.bootT)); desc = `± ${Math.ceil(left / 1000)} detik lagi`; pct = 100 * (1 - left / WARMUP_MS); }
+    else desc = "MQ2 butuh 60 detik setelah menyala";
+  } else if (S.stage === "kalibrasi") { text = "Kalibrasi R0"; desc = "Biarkan sensor di udara bersih"; pct = 50; }
+  else if (S.stage === "menunggu") {
+    text = "Menunggu stabil";
+    if (S.variasi != null && isFinite(S.variasi)) { desc = `Variasi CH₄ ${fmt(S.variasi, 1)}% (stabil bila ≤ 10%)`; pct = Math.max(5, Math.min(95, 100 - (S.variasi - 10) * 3)); }
+    else { const since = S.stageT ? now - S.stageT : 0; desc = "Mengumpulkan data 60 detik pertama"; pct = Math.min(95, since / 600); }
+  } else if (S.stage === "stabil") { text = "Stabil · silakan ambil data"; desc = "Sejak " + clock(S.stageT); pct = 100; }
+  else if (S.stage === "timeout") { text = "Belum stabil (20 menit)"; desc = "Data tetap ditampilkan, gunakan hati-hati"; pct = 100; }
+  $("stageText").textContent = text; $("stageDesc").textContent = desc; $("stageBar").style.width = pct + "%";
+  $("stageBar").style.background = S.stage === "stabil" ? "var(--good)" : S.stage === "timeout" ? "var(--warning)" : "";
+
+  $("r0Text").textContent = S.r0 == null ? "–" : S.r0 > 0 ? fmt(S.r0, 3) + " kΩ" : "Belum ada";
+
+  const age = S.lastDataT ? now - S.lastDataT : null;
+  const ageEl = $("hAge");
+  ageEl.textContent = age == null ? "–" : age < 2000 ? "baru saja" : `${Math.round(age / 1000)} detik lalu`;
+  ageEl.className = age != null && age > STALE_MS && (port || demoTimer) ? "warn" : "";
+  if (age != null && age > STALE_MS && (port || demoTimer)) ageEl.textContent = "⚠ " + ageEl.textContent;
+  while (S.recent.length && now - S.recent[0] > 60000) S.recent.shift();
+  $("hRate").textContent = S.recent.length ? `${S.recent.length} baris/menit` : "–";
+  $("hLines").textContent = S.lines.toLocaleString("id-ID");
+  $("hDht").textContent = S.dhtFail;
+  $("hDht").className = S.dhtFail ? "warn" : "";
+
+  const has = S.rows.length > 0;
+  $("empty").style.display = has ? "none" : "";
+  $("csvBtn").disabled = !has; $("clearBtn").disabled = !has && !S.lines;
+  $("cLog").textContent = S.lines ? ` ${S.lines.toLocaleString("id-ID")}` : "";
+  $("cRows").textContent = has ? ` ${S.rows.length.toLocaleString("id-ID")}` : "";
+}
+
+function renderTable() {
+  const pane = $("paneTable");
+  if (!pane.classList.contains("show")) return;
+  if (!S.rows.length) { pane.innerHTML = '<div class="muted-center">Belum ada data.</div>'; return; }
+  const keys = [...charts.keys()];
+  const table = document.createElement("table");
+  const tr = document.createElement("tr");
+  for (const h of ["Waktu", "Status", ...keys.map((k) => metaOf(k).name + (metaOf(k).unit ? ` (${metaOf(k).unit})` : ""))]) {
+    const th = document.createElement("th"); th.textContent = h; tr.append(th);
+  }
+  const thead = document.createElement("thead"); thead.append(tr);
+  const tbody = document.createElement("tbody");
+  for (const r of S.rows.slice(-200).reverse()) {
+    const row = document.createElement("tr");
+    const cells = [clock(r.t), r.status ? (STATUS[r.status]?.label || r.status) : "", ...keys.map((k) => fmt(r.vals[k], metaOf(k).dec))];
+    for (const v of cells) { const td = document.createElement("td"); td.textContent = v; row.append(td); }
+    tbody.append(row);
+  }
+  table.append(thead, tbody);
+  pane.replaceChildren(table);
+}
+
+// ------------------------------------------------------------------ loop render
+let lastTable = 0;
+function frame() {
+  const now = Date.now();
+  if (chartsDirty) buildCharts();
+  const colors = { grid: css("--grid"), text2: css("--text-2"), series: css("--series"), surface: css("--surface"),
+    warning: css("--warning"), critical: css("--critical") };
+  for (const c of charts.values()) drawChart(c, colors);
+  renderSummary(now);
+  if (now - lastTable > 2000) { renderTable(); lastTable = now; }
+  dirty = false;
+}
+setInterval(() => frame(), 1000);
+function tick() { if (dirty) frame(); requestAnimationFrame(tick); }
+requestAnimationFrame(tick);
+window.addEventListener("resize", () => { dirty = true; });
+
+// ------------------------------------------------------------------ koneksi serial (Web Serial)
+let port = null, reader = null, reading = false, lastPort = null, manualClose = false;
+
+function setConn(state, text) {
+  $("connDot").className = "dot " + ({ on: "good", wait: "warning", err: "critical" }[state] || "");
+  $("connText").textContent = text;
+  const on = state === "on";
+  $("connectBtn").textContent = on ? "Putuskan" : "Hubungkan ESP32";
+  $("connectBtn").classList.toggle("primary", !on);
+  $("resetBtn").disabled = !on;
+  $("baud").disabled = on;
+}
+function showMsg(title, body, error) {
+  $("msg").className = "banner show" + (error ? " error" : "");
+  $("msgTitle").textContent = title; $("msgBody").textContent = body;
+}
+function hideMsg() { $("msg").className = "banner"; }
+function portLabel(p) {
+  const info = p.getInfo ? p.getInfo() : {};
+  return USB_NAMES[info.usbVendorId] || (info.usbVendorId ? "USB serial" : "port serial");
+}
+
+async function openPort(p, quiet) {
+  stopDemo();
+  try {
+    setConn("wait", "Membuka port…");
+    await p.open({ baudRate: +$("baud").value, bufferSize: 65536 });
+  } catch (e) {
+    setConn("off", "Belum terhubung");
+    if (quiet) return false;
+    if (/already open|Failed to open|Access|in use/i.test(e.message) || e.name === "NetworkError" || e.name === "InvalidStateError")
+      showMsg("Port sedang dipakai aplikasi lain.", " Tutup jendela uploader, Arduino IDE, atau Serial Monitor lain, lalu klik Hubungkan lagi.", true);
+    else showMsg("Gagal membuka port.", " " + e.message, true);
+    return false;
+  }
+  port = lastPort = p; manualClose = false;
+  hideMsg();
+  localStorage.setItem("esp32-auto", "1");
+  setConn("on", `Terhubung · ${portLabel(p)} · ${$("baud").value}`);
+  sysLog(`Terhubung ke ${portLabel(p)} pada ${$("baud").value} baud`);
+  readLoop(p);
+  return true;
+}
+
+async function readLoop(p) {
+  reading = true;
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    while (reading && p.readable) {
+      reader = p.readable.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf("\n")) >= 0) { handleLine(buf.slice(0, i)); buf = buf.slice(i + 1); }
+          if (buf.length > 4096) { handleLine(buf); buf = ""; }
+        }
+      } catch (e) {
+        // gangguan sesaat (mis. sampah data saat ESP32 restart) tidak memutus koneksi
+        if (!/BufferOverrun|Framing|Parity|Break/.test(e.name)) throw e;
+        sysLog("Gangguan data sesaat (" + e.name + "), lanjut membaca");
+      } finally { reader.releaseLock(); reader = null; }
+    }
+  } catch (e) {
+    if (!manualClose) {
+      sysLog("Koneksi terputus: " + e.message);
+      addEvent(Date.now(), "warning", "Koneksi USB terputus", "kabel tercabut atau ESP32 di-reset; akan tersambung lagi otomatis saat dicolok");
+    }
+  }
+  reading = false;
+  try { await p.close(); } catch (e) {}
+  if (port === p) { port = null; setConn(manualClose ? "off" : "err", manualClose ? "Belum terhubung" : "Terputus · menunggu ESP32 dicolok lagi"); }
+}
+
+async function closePort() {
+  manualClose = true; reading = false;
+  if (reader) { try { await reader.cancel(); } catch (e) {} }
+  sysLog("Koneksi diputus");
+}
+
+if ("serial" in navigator) {
+  navigator.serial.addEventListener("connect", async (e) => {
+    if (port || demoTimer) return;
+    const ports = await navigator.serial.getPorts();
+    const target = ports.includes(lastPort) ? lastPort : (ports.length === 1 ? ports[0] : e.target);
+    if (localStorage.getItem("esp32-auto") === "1") { sysLog("ESP32 terdeteksi, menyambung otomatis…"); setTimeout(() => openPort(target, true), 600); }
+  });
+  navigator.serial.addEventListener("disconnect", (e) => { if (e.target === port) sysLog("Kabel USB dicabut"); });
+  // sambung otomatis ke port yang pernah diizinkan
+  navigator.serial.getPorts().then((ports) => {
+    if (ports.length === 1 && localStorage.getItem("esp32-auto") === "1") openPort(ports[0], true);
+  });
+} else {
+  $("unsupported").classList.add("show");
+  $("connectBtn").disabled = true;
+}
+
+$("connectBtn").addEventListener("click", async () => {
+  if (port) { await closePort(); localStorage.setItem("esp32-auto", "0"); return; }
+  try {
+    const p = await navigator.serial.requestPort();
+    await openPort(p, false);
+  } catch (e) {
+    if (e.name !== "NotFoundError") showMsg("Tidak bisa memilih port.", " " + e.message, true);
+    else if (!(await navigator.serial.getPorts()).length)
+      showMsg("ESP32 tidak muncul di daftar port?", " Cek kabel (harus kabel data, bukan kabel charge saja) dan driver CH340/CP210x di Device Manager.", false);
+  }
+});
+
+$("resetBtn").addEventListener("click", async () => {
+  if (!port || !confirm("Restart ESP32 sekarang?\n\nSensor MQ2 akan memanas ulang 60 detik dan pengecekan stabil dimulai dari awal.")) return;
+  try {
+    await port.setSignals({ dataTerminalReady: false, requestToSend: true });   // EN rendah = reset
+    await new Promise((r) => setTimeout(r, 120));
+    await port.setSignals({ dataTerminalReady: false, requestToSend: false });  // lepas, boot normal
+    sysLog("Sinyal restart dikirim ke ESP32");
+  } catch (e) { showMsg("Restart lewat USB tidak didukung board ini.", " Tekan tombol EN/RST di board.", false); }
+});
+
+// ------------------------------------------------------------------ mode demo (data simulasi, format sama dengan MonitorGas)
+let demoTimer = null;
+function startDemo() {
+  if (port) return;
+  clearAll();
+  document.body.classList.add("demo");
+  setConn("wait", "Mode demo · data simulasi");
+  $("demoBtn").textContent = "Hentikan demo";
+  const R0 = 3.215, RL = 1.0 * 30 / 31, VC = 5;
+  let k = 0, ratioBase = 9.4, temp = 27.2, hum = 64, stabil = false, buf = [];
+  const emit = (s) => handleLine(s);
+  emit("R0 tersimpan: 3.215 kOhm");
+  demoTimer = setInterval(() => {
+    k++;
+    temp += (Math.random() - 0.5) * 0.08; hum += (Math.random() - 0.5) * 0.3;
+    const cycle = k % 120, spike = cycle > 80 && cycle < 100 ? Math.sin(((cycle - 80) / 20) * Math.PI) : 0;
+    let ratio = ratioBase * (1 - 0.82 * spike) + (Math.random() - 0.5) * 0.15;
+    const panas = k < 15;
+    const rs = ratio * R0, v = RL * VC / (rs + RL) / 1;
+    const ch4 = 3834 * Math.pow(ratio, -2.688), lpg = 574.25 * Math.pow(ratio, -2.222);
+    const st = panas ? "PANAS" : ratio < 2 ? "BAHAYA" : ratio < 5 ? "WASPADA" : "AMAN";
+    if (Math.random() < 0.015) emit("Gagal baca DHT22");
+    emit(`T:${temp.toFixed(1)}C RH:${hum.toFixed(1)}% | V:${v.toFixed(2)} Rs/R0:${ratio.toFixed(2)} | CH4:${ch4.toFixed(0)} LPG:${lpg.toFixed(0)} ppm | ${st}`);
+    if (!panas && !stabil) {
+      buf.push(ch4); if (buf.length > 10) buf.shift();
+      if (buf.length === 10) {
+        const mn = Math.min(...buf), mx = Math.max(...buf), avg = buf.reduce((a, b) => a + b) / 10;
+        emit(`Cek stabil: CH4 rata ${avg.toFixed(1)} ppm, rentang ${(mx - mn).toFixed(2)} ppm (${((mx - mn) / avg * 100).toFixed(1)}%), batas ${Math.max(avg * 0.1, 1).toFixed(2)} ppm`);
+        if (k > 35) { stabil = true; emit(">>> CH4 STABIL. Silakan ambil data."); }
+      }
+    }
+  }, 1000);
+}
+function stopDemo() {
+  if (!demoTimer) return;
+  clearInterval(demoTimer); demoTimer = null;
+  document.body.classList.remove("demo");
+  $("demoBtn").textContent = "Demo";
+  setConn("off", "Belum terhubung");
+  clearAll();
+}
+$("demoBtn").addEventListener("click", () => (demoTimer ? stopDemo() : startDemo()));
+
+// ------------------------------------------------------------------ kontrol lain
+function clearAll() {
+  Object.assign(S, { rows: [], events: [], lines: 0, dhtFail: 0, r0: null, status: null, stage: null, variasi: null,
+    bootT: null, stageT: null, lastDataT: 0, recent: [], hoverT: null });
+  S.metrics.clear(); charts.clear(); $("charts").replaceChildren();
+  logEl.replaceChildren(); renderEvents(); chartsDirty = dirty = true;
+}
+$("clearBtn").addEventListener("click", () => { if (confirm("Hapus semua data, log, dan kejadian di layar?")) clearAll(); });
+$("logClear").addEventListener("click", () => logEl.replaceChildren());
+$("logFilter").addEventListener("input", () => { for (const d of logEl.children) applyLogFilter(d); });
+$("showData").addEventListener("change", () => { for (const d of logEl.children) applyLogFilter(d); });
+$("range").addEventListener("click", (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  for (const x of $("range").children) x.setAttribute("aria-pressed", x === b);
+  S.windowMin = +b.dataset.min; dirty = true;
+});
+document.querySelectorAll(".tabs [role=tab]").forEach((tab) => tab.addEventListener("click", () => {
+  document.querySelectorAll(".tabs [role=tab]").forEach((t) => {
+    t.setAttribute("aria-selected", t === tab);
+    $(t.dataset.pane).classList.toggle("show", t === tab);
+  });
+  $("logTools").style.visibility = tab.dataset.pane === "paneLog" ? "visible" : "hidden";
+  if (tab.dataset.pane === "paneTable") { lastTable = 0; dirty = true; }
+}));
+$("csvBtn").addEventListener("click", () => {
+  const keys = [...charts.keys()];
+  const esc = (s) => /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
+  const lines = [["waktu", "status", ...keys].map(esc).join(",")];
+  for (const r of S.rows) {
+    const d = new Date(r.t), iso = new Date(d - d.getTimezoneOffset() * 60000).toISOString().slice(0, 19).replace("T", " ");
+    lines.push([iso, r.status || "", ...keys.map((k) => (r.vals[k] == null ? "" : r.vals[k]))].map(String).map(esc).join(","));
+  }
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([lines.join("\n")], { type: "text/csv" }));
+  a.download = `monitor-gas_${new Date().toISOString().slice(0, 16).replace(/[T:]/g, "-")}.csv`;
+  a.click(); URL.revokeObjectURL(a.href);
+});
+$("themeBtn").addEventListener("click", () => {
+  const dark = document.documentElement.dataset.theme
+    ? document.documentElement.dataset.theme === "dark"
+    : matchMedia("(prefers-color-scheme: dark)").matches;
+  document.documentElement.dataset.theme = dark ? "light" : "dark";
+  localStorage.setItem("esp32-theme", document.documentElement.dataset.theme);
+  dirty = true;
+});
+if (localStorage.getItem("esp32-theme")) document.documentElement.dataset.theme = localStorage.getItem("esp32-theme");
+window.addEventListener("beforeunload", () => { if (port) closePort(); });
+renderEvents();
+if (new URLSearchParams(location.search).has("demo")) startDemo();
+</script>
+</body>
+</html>

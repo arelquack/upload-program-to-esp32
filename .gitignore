@@ -1,0 +1,3 @@
+.github/modernize/
+__pycache__/
+*.pyc
