@@ -65,6 +65,47 @@ ERROR_HINTS = [
 ]
 
 
+# Kode kegagalan: penyebab yang mudah disebut + langkah perbaikan, dicocokkan dari pesan Gagal.
+FAILURES = [
+    ("DIBATALKAN", r"^Dibatalkan", "Proses dibatalkan",
+     ["Siapkan yang diminta, lalu klik Ulangi."]),
+    ("USB-TIDAK-TERBACA", r"ESP32 tidak terdeteksi", "ESP32 tidak terbaca di port USB",
+     ["Pastikan kabelnya kabel DATA (coba kabel HP yang biasa dipakai transfer file).",
+      "Buka Device Manager > Ports (COM & LPT). Kalau muncul 'Unknown device' atau tanda seru kuning, "
+      "pasang driver CH340 atau CP210x sesuai chip di dekat port USB board.",
+      "Colok ke port USB lain di laptop, jangan lewat hub.", "Klik Ulangi."]),
+    ("PORT-SIBUK", r"Port sedang dipakai|Akses port ditolak", "Port USB sedang dipakai aplikasi lain",
+     ["Di dashboard Monitor klik Putuskan, atau tutup jendelanya.",
+      "Tutup Arduino IDE, Serial Monitor, PuTTY, dan sejenisnya.", "Klik Ulangi."]),
+    ("BUKAN-ESP32", r"ESP8266", "Board yang tercolok bukan ESP32",
+     ["Pastikan yang dicolok adalah board ESP32."]),
+    ("MODE-UPLOAD", r"tidak masuk mode upload|tidak merespons sebagai ESP32", "ESP32 tidak mau masuk mode upload",
+     ["Tahan tombol BOOT di board ESP32.", "Sambil menahan, klik Ulangi.",
+      "Lepas tombol BOOT saat persentase upload mulai berjalan."]),
+    ("KONEKSI-PUTUS", r"terputus di tengah|Upload gagal dua kali", "Koneksi USB putus saat upload",
+     ["Lepas kabel VCC sensor MQ2 (pemanasnya menyedot daya).", "Tutup dashboard Monitor / Serial Monitor.",
+      "Coba kabel atau port USB lain.", "Klik Ulangi."]),
+    ("INTERNET", r"Internet bermasalah|Gagal mengunduh", "Unduhan gagal karena internet",
+     ["Periksa koneksi internet.", "Klik Ulangi. Bagian yang sudah terunduh tidak diunduh ulang."]),
+    ("DISK-PENUH", r"Penyimpanan komputer penuh", "Ruang penyimpanan laptop penuh",
+     ["Kosongkan minimal 3 GB di drive C:.", "Klik Ulangi."]),
+    ("PAKET-BOARD", r"Paket board ESP32 gagal|esptool tidak ditemukan", "Paket board ESP32 gagal dipasang",
+     ["Periksa internet dan ruang disk.", "Klik Ulangi.",
+      "Masih gagal? Klik 'Salin laporan untuk Claude' dan kirimkan."]),
+    ("LIBRARY", r"[Ll]ibrary", "Library program tidak bisa dipasang",
+     ["Periksa internet, lalu klik Ulangi.", "Masih gagal? Klik 'Salin laporan untuk Claude' dan kirimkan."]),
+    ("PROGRAM-TERLALU-BESAR", r"terlalu besar", "Program terlalu besar untuk ESP32 ini",
+     ["Klik 'Salin laporan untuk Claude' dan kirimkan."]),
+    ("KODE-PROGRAM", r"kesalahan di kode|Compile gagal", "Ada kesalahan di kode program (bukan di board/kabel)",
+     ["Klik 'Salin laporan untuk Claude' dan kirimkan; kodenya yang perlu diperbaiki."]),
+]
+OTHER_FAILURE = ("LAINNYA", "", "Kegagalan yang belum dikenali",
+                 ["Klik 'Salin laporan untuk Claude' dan kirimkan."])
+
+DOWNLOAD_RE = re.compile(r"(?:^|\s)(\S+)\s+([\d.]+)\s*([KMG]i)?B\s*/\s*([\d.]+)\s*([KMG]i)?B\s+([\d.]+)%")
+WRITE_RE = re.compile(r"Writing at 0x[0-9a-fA-F]+.*?(\d+(?:\.\d+)?)\s?%")
+
+
 class Gagal(Exception):
     """Kesalahan yang sudah berupa pesan untuk pengguna."""
 
@@ -104,6 +145,45 @@ def error_hint(text):
         if re.search(pattern, text, re.I):
             return hint
     return None
+
+
+def classify_failure(message):
+    """Pesan Gagal -> (kode, judul, langkah perbaikan)."""
+    for code, pattern, title, steps in FAILURES:
+        if re.search(pattern, message or ""):
+            return code, title, steps
+    return OTHER_FAILURE[0], OTHER_FAILURE[2], OTHER_FAILURE[3]
+
+
+def parse_progress(line):
+    """Baris progres arduino-cli / esptool -> dict, atau None bila bukan baris progres."""
+    found = DOWNLOAD_RE.search(line)
+    if found:
+        scale = {None: 1 / 2**20, "Ki": 1 / 1024, "Mi": 1, "Gi": 1024}
+        return {"kind": "unduh", "name": found.group(1), "pct": float(found.group(6)),
+                "done": float(found.group(2)) * scale[found.group(3)],
+                "total": float(found.group(4)) * scale[found.group(5)]}
+    found = WRITE_RE.search(line)
+    if found:
+        return {"kind": "tulis", "pct": float(found.group(1))}
+    return None
+
+
+def build_report(ok, message, report, sysinfo, ports, log, tail=60):
+    """Laporan ringkas yang jelas dibaca orang dan mudah dikirim (juga ke Claude)."""
+    lines = [f"=== LAPORAN UPLOAD ESP32: {'BERHASIL' if ok else 'GAGAL'} ===",
+             f"Waktu       : {datetime.now():%d-%m-%Y %H:%M:%S}"]
+    if not ok:
+        code, title, _ = classify_failure(message)
+        lines += [f"Kode        : {code} ({title})", f"Gagal di    : {report.get('Gagal di', '-')}"]
+    lines.append("Pesan       : " + (message or "-").replace("\n", "\n              "))
+    lines += [f"{k:<12}: {v}" for k, v in report.items() if not k.startswith("_") and k != "Gagal di"]
+    lines += [f"{k:<12}: {v}" for k, v in sysinfo.items()]
+    lines.append("Port USB    : " + (", ".join(f"{a} ({USB_VENDORS.get(v, 'VID %04X' % v)})" for a, v in ports)
+                                     if ports else "tidak ada port USB serial terdeteksi"))
+    log_lines = [l for l in log.splitlines() if l.strip()]
+    lines += ["", f"--- {min(tail, len(log_lines))} baris log terakhir ---", *log_lines[-tail:]]
+    return "\n".join(lines) + "\n"
 
 
 def compile_errors(text, limit=6):
@@ -173,6 +253,7 @@ class Uploader:
         self.cli = None
         self.process = None
         self.esptool = None
+        self.sysinfo, self.last_ports = {}, []
 
     def run(self, args, quiet=False, timeout=None):
         """Jalankan perintah, alirkan keluarannya ke log, kembalikan (kode, teks)."""
@@ -192,7 +273,12 @@ class Uploader:
         try:
             for line in proc.stdout:
                 output.append(line)
-                if not quiet:
+                if quiet:
+                    continue
+                progress = parse_progress(line)
+                if progress:
+                    self.ui.progress(progress)  # tidak membanjiri log dengan baris persen
+                else:
                     self.ui.log(line.rstrip())
             code = proc.wait()
         finally:
@@ -294,6 +380,11 @@ class Uploader:
             if code or not version:
                 raise Gagal(error_hint(out) or "Paket board ESP32 gagal dipasang. Lihat log di bawah.")
         self.ui.log(f"Paket board ESP32 versi {version}")
+        _, out = self.run([self.cli, "version"], quiet=True, timeout=30)
+        cli = re.search(r"Version:\s*(\S+)", out)
+        self.sysinfo.update({
+            "Sistem": f"{platform.system()} {platform.release()} ({platform.version()}), Python {platform.python_version()}",
+            "Alat": f"arduino-cli {cli.group(1) if cli else '?'}, {CORE} {version}"})
         _, out = self.run([self.cli, "config", "get", "directories.data"], quiet=True)
         root = Path(out.strip().splitlines()[-1]) / "packages/esp32/tools/esptool_py"
         found = [p for n in ("esptool.exe", "esptool", "esptool.py") for p in root.glob("*/" + n) if p.is_file()]
@@ -320,6 +411,7 @@ class Uploader:
         deadline, tried, reason = time.time() + wait, {}, None
         while True:
             ports = parse_ports(self.run_json(["board", "list"]))
+            self.last_ports = ports
             present = {address for address, _ in ports}
             tried = {a: t for a, t in tried.items() if a in present}  # dicabut-pasang = coba lagi
             found = []
@@ -453,6 +545,9 @@ class Uploader:
                 report["Board"] = device["chip"] + flash
                 report["Port"], report["MAC"] = device["port"], device["mac"]
                 self.ui.step(1, "ok", f"{device['chip']} di {device['port']}")
+                self.ui.fact("Board", report["Board"])
+                self.ui.fact("Port", f"{device['port']} ({'USB bawaan' if device['native'] else 'USB serial'})")
+                self.ui.fact("MAC", device["mac"])
 
                 step = 2
                 self.ui.step(2, "jalan")
@@ -464,6 +559,7 @@ class Uploader:
                 if notes:
                     report["Catatan"] = "; ".join(notes)
                 self.ui.step(2, "ok", report.get("Ukuran", ""))
+                self.ui.fact("Ukuran program", report.get("Ukuran", "-"))
 
                 step = 3
                 self.ui.step(3, "jalan")
@@ -478,22 +574,20 @@ class Uploader:
             ok, message = False, f"Kesalahan tak terduga: {type(err).__name__}: {err}"
         if not ok:
             self.ui.step(step, "gagal")
-            report["Gagal di"] = STEPS[step]
+            report["Gagal di"] = f"langkah {step + 1} dari {len(STEPS)}: {STEPS[step]}"
+            report["_step"] = step
         report["Durasi"] = f"{time.time() - start:.0f} detik"
         return ok, message, report
 
 
 # ------------------------------------------------------------------- tampilan
 
-def save_report(ok, message, report, log):
+
+def save_report(text, ok):
     folder = HOME / "laporan"
     folder.mkdir(parents=True, exist_ok=True)
-    now = datetime.now()
-    path = folder / f"{now:%Y-%m-%d_%H-%M-%S}_{'berhasil' if ok else 'gagal'}.txt"
-    lines = ["LAPORAN UPLOAD ESP32", f"Waktu       : {now:%d-%m-%Y %H:%M:%S}",
-             f"Hasil       : {'BERHASIL' if ok else 'GAGAL'}", f"Keterangan  : {message}"]
-    lines += [f"{key:<12}: {value}" for key, value in report.items()]
-    path.write_text("\n".join(lines) + "\n\n===== LOG =====\n" + log, encoding="utf-8")
+    path = folder / f"{datetime.now():%Y-%m-%d_%H-%M-%S}_{'berhasil' if ok else 'gagal'}.txt"
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -504,47 +598,218 @@ def open_path(path):
         subprocess.Popen(["open" if sys.platform == "darwin" else "xdg-open", str(path)])
 
 
+def duration(seconds):
+    seconds = int(seconds)
+    return f"{seconds // 60}:{seconds % 60:02d}" if seconds < 3600 else f"{seconds // 3600}:{seconds % 3600 // 60:02d}:{seconds % 60:02d}"
+
+
+def eta_text(seconds):
+    if seconds < 60:
+        return f"± {max(1, int(seconds))} detik lagi"
+    if seconds < 3600:
+        return f"± {int(seconds // 60) + 1} menit lagi"
+    return f"± {int(seconds // 3600)} jam {int(seconds % 3600 // 60)} menit lagi"
+
+
+class DemoUploader:
+    """Simulasi tanpa ESP32 untuk melihat tampilan: --demo (berhasil) atau --demo-gagal."""
+
+    def __init__(self, ui, fail):
+        self.ui, self.fail, self.process = ui, fail, None
+        self.sysinfo = {"Sistem": "simulasi (--demo)"}
+        self.last_ports = [("COM5", 0x1A86)]
+
+    def job(self, ino):
+        ui, report = self.ui, {"File": ino}
+        ui.step(0, "jalan")
+        ui.status("Mengunduh paket board ESP32 (simulasi)...")
+        for pct in range(0, 101, 2):
+            ui.progress({"kind": "unduh", "name": "esp32:esp-x32@2512", "pct": pct, "done": 3.894 * pct, "total": 389.4})
+            time.sleep(0.06)
+        ui.log("esp32:esp-x32@2512 downloaded")
+        ui.step(0, "ok")
+        ui.step(1, "jalan")
+        ui.status("Memeriksa COM5 (CH340/CH9102)...")
+        time.sleep(1.2)
+        if self.fail:
+            ui.log("A fatal error occurred: Could not open COM5, the port is busy or doesn't exist.")
+            report.update({"Gagal di": f"langkah 2 dari {len(STEPS)}: {STEPS[1]}", "_step": 1})
+            ui.step(1, "gagal")
+            return False, ("Port sedang dipakai aplikasi lain. Tutup Serial Monitor, Arduino IDE, PuTTY, "
+                           "dan sejenisnya."), report
+        report.update({"Board": "ESP32, flash 4 MB", "Port": "COM5", "MAC": "a0:b7:65:12:34:56"})
+        ui.step(1, "ok", "ESP32 di COM5")
+        for key in ("Board", "Port", "MAC"):
+            ui.fact(key, report[key])
+        ui.step(2, "jalan")
+        ui.status("Compile untuk ESP32. Yang pertama bisa beberapa menit...")
+        time.sleep(2)
+        report["Ukuran"] = "301 KB (23% ruang program)"
+        ui.step(2, "ok", report["Ukuran"])
+        ui.fact("Ukuran program", report["Ukuran"])
+        ui.step(3, "jalan")
+        ui.status("Mengirim program ke COM5. Jangan cabut kabel...")
+        for pct in range(0, 101, 5):
+            ui.progress({"kind": "tulis", "pct": pct})
+            time.sleep(0.08)
+        ui.step(3, "ok")
+        report.update({"Verifikasi": "data di flash cocok",
+                       "Setelah upload": "cabut USB, pasang lagi VCC MQ2, baru nyalakan alat"})
+        return True, "Upload berhasil. Program sudah berjalan di ESP32.", report
+
+
 def main():
     import tkinter as tk
     from tkinter import filedialog, messagebox, scrolledtext, ttk
 
-    class App:
-        COLORS = {"tunggu": "#8a94a3", "jalan": "#1d5fd1", "ok": "#1b7f45", "gagal": "#c0281f"}
-        MARKS = {"tunggu": "○", "jalan": "►", "ok": "✔", "gagal": "✖"}
+    demo = next((a for a in sys.argv[1:] if a in ("--demo", "--demo-gagal")), None)
+    files = [a for a in sys.argv[1:] if not a.startswith("--")]
+    C = {"bg": "#f5f6f8", "card": "#ffffff", "border": "#e3e5e9", "text": "#191919", "text2": "#666666",
+         "track": "#eceef1", "tunggu": "#c3c8cf", "jalan": "#257de0", "ok": "#0aac23", "gagal": "#dc3c3d",
+         "okbg": "#eef8f0", "failbg": "#fdf0f0", "okink": "#006c10", "failink": "#b3261e"}
+    F = "Segoe UI" if WINDOWS else "TkDefaultFont"
+    MARKS = {"tunggu": "○", "jalan": "◉", "ok": "✓", "gagal": "✕"}
+    WORDS = {"tunggu": "menunggu", "jalan": "berjalan", "ok": "selesai", "gagal": "gagal"}
 
+    def card(parent, **grid):
+        frame = tk.Frame(parent, bg=C["card"], highlightthickness=1, highlightbackground=C["border"])
+        return frame
+
+    def label(parent, text="", size=10, bold=False, color="text", bg="card", **kw):
+        return tk.Label(parent, text=text, font=(F, size, "bold" if bold else "normal"), fg=C[color],
+                        bg=C[bg] if bg in C else bg, anchor="w", justify="left", **kw)
+
+    def button(parent, text, command, primary=False):
+        b = tk.Button(parent, text=text, command=command, font=(F, 10, "bold" if primary else "normal"),
+                      relief="flat", bd=0, padx=14, pady=6, cursor="hand2",
+                      bg=C["jalan"] if primary else C["card"], fg="#ffffff" if primary else C["text"],
+                      activebackground="#1b64be" if primary else C["track"],
+                      activeforeground="#ffffff" if primary else C["text"],
+                      highlightthickness=0 if primary else 1, highlightbackground=C["border"])
+        return b
+
+    class App:
         def __init__(self, root):
             self.root, self.events = root, queue.Queue()
-            self.worker, self.busy, self.ino, self.report = Uploader(self), False, None, None
-            root.title("ESP32 Uploader")
-            root.geometry("720x640")
-            root.minsize(560, 480)
+            self.worker = DemoUploader(self, demo == "--demo-gagal") if demo else Uploader(self)
+            self.busy, self.ino, self.report_path, self.claude_text = False, None, None, ""
+            self.started, self.step_start, self.step_state, self.rate = None, {}, {}, {}
+            root.title("ESP32 Uploader" + (" (simulasi)" if demo else ""))
+            height = min(760, root.winfo_screenheight() - 90)
+            root.geometry(f"860x{height}+40+10")
+            root.minsize(680, min(560, height))
+            if root.winfo_screenheight() < 800 and WINDOWS:
+                root.state("zoomed")  # layar kecil / zoom besar: pakai layar penuh agar tombol tidak tertutup
+            root.configure(bg=C["bg"])
             root.protocol("WM_DELETE_WINDOW", self.close)
-            box = ttk.Frame(root, padding=16)
+            style = ttk.Style(root)
+            style.theme_use("clam")
+            style.configure("Up.Horizontal.TProgressbar", troughcolor=C["track"], background=C["jalan"],
+                            bordercolor=C["track"], lightcolor=C["jalan"], darkcolor=C["jalan"], thickness=10)
+            box = tk.Frame(root, bg=C["bg"], padx=20, pady=16)
             box.pack(fill="both", expand=True)
-            self.file = ttk.Label(box, text="Belum ada file dipilih", font=("", 12, "bold"))
-            self.file.pack(anchor="w", pady=(0, 10))
-            self.rows = []
-            for name in STEPS:
-                row = tk.Label(box, anchor="w", font=("", 11))
-                row.pack(fill="x", pady=2)
-                self.rows.append(row)
-            self.bar = ttk.Progressbar(box, mode="indeterminate")
-            self.bar.pack(fill="x", pady=(10, 6))
-            self.info = tk.Label(box, anchor="w", justify="left", wraplength=680, font=("", 11))
-            self.info.pack(fill="x", pady=(0, 8))
-            box.bind("<Configure>", lambda e: self.info.configure(wraplength=max(e.width - 36, 200)))
-            buttons = ttk.Frame(box)
-            buttons.pack(fill="x", side="bottom", pady=(10, 0))
-            self.pick_button = ttk.Button(buttons, text="Pilih file .ino", command=self.pick)
-            self.again_button = ttk.Button(buttons, text="Ulangi", command=self.start)
-            self.report_button = ttk.Button(buttons, text="Buka laporan", command=lambda: open_path(self.report))
-            for button in (self.pick_button, self.again_button, self.report_button):
-                button.pack(side="left", padx=(0, 8))
-            self.text = scrolledtext.ScrolledText(box, height=10, font=("Courier", 9), state="disabled", wrap="word")
+            box.columnconfigure(0, weight=1)
+
+            # judul
+            head = tk.Frame(box, bg=C["bg"])
+            head.grid(row=0, column=0, sticky="ew", pady=(0, 12))
+            label(head, "Upload ke ESP32" + ("  ·  SIMULASI" if demo else ""), 16, True, bg="bg").pack(side="left")
+            self.pick_button = button(head, "Pilih file .ino", self.pick)
+            self.again_button = button(head, "Ulangi", self.start)
+            self.log_button = button(head, "Lihat log", self.toggle_log)
+            for b in (self.log_button, self.again_button, self.pick_button):
+                b.pack(side="right", padx=(8, 0))
+            self.clock = label(head, "", 11, False, "text2", bg="bg")
+            self.clock.pack(side="right", padx=(0, 12))
+            self.file = label(box, "Belum ada file dipilih", 10, False, "text2", bg="bg")
+            self.file.grid(row=1, column=0, sticky="ew", pady=(0, 10))
+
+            # langkah
+            steps = tk.Frame(box, bg=C["bg"])
+            steps.grid(row=2, column=0, sticky="ew")
+            self.cells = []
+            for index, name in enumerate(STEPS):
+                steps.columnconfigure(index, weight=1, uniform="step")
+                cell = card(steps)
+                cell.grid(row=0, column=index, sticky="nsew", padx=(0 if index == 0 else 8, 0))
+                bar = tk.Frame(cell, height=4, bg=C["tunggu"])
+                bar.pack(fill="x")
+                title = label(cell, f"○  {index + 1}. {name}", 10, True, padx=12, pady=8)
+                title.pack(fill="x")
+                detail = label(cell, "menunggu", 9, False, "text2", padx=12, wraplength=170)
+                detail.pack(fill="x", pady=(0, 10))
+                self.cells.append((bar, title, detail))
+
+            # aktivitas sekarang
+            act = card(box)
+            act.grid(row=3, column=0, sticky="ew", pady=12)
+            inner = tk.Frame(act, bg=C["card"], padx=16, pady=10)
+            inner.pack(fill="x")
+            inner.columnconfigure(0, weight=1)
+            label(inner, "SEDANG DIKERJAKAN", 8, True, "text2").grid(row=0, column=0, sticky="w")
+            self.status_label = label(inner, "Pilih file .ino untuk mulai.", 12, True)
+            self.status_label.grid(row=1, column=0, columnspan=2, sticky="ew", pady=(2, 8))
+            self.bar = ttk.Progressbar(inner, style="Up.Horizontal.TProgressbar", mode="determinate", maximum=100)
+            self.bar.grid(row=2, column=0, sticky="ew")
+            self.pct = label(inner, "", 12, True)
+            self.pct.configure(width=5, anchor="e")
+            self.pct.grid(row=2, column=1, sticky="e", padx=(10, 0))
+            self.detail = label(inner, "", 9, False, "text2")
+            self.detail.grid(row=3, column=0, columnspan=2, sticky="ew", pady=(6, 0))
+            inner.bind("<Configure>", lambda e: self.status_label.configure(wraplength=max(e.width - 40, 200)))
+
+            # data board
+            facts = card(box)
+            facts.grid(row=4, column=0, sticky="ew")
+            grid = tk.Frame(facts, bg=C["card"], padx=16, pady=12)
+            grid.pack(fill="x")
+            self.facts = {}
+            for index, key in enumerate(("Board", "Port", "MAC", "Ukuran program")):
+                grid.columnconfigure(index, weight=1, uniform="fact")
+                label(grid, key.upper(), 8, True, "text2").grid(row=0, column=index, sticky="w")
+                self.facts[key] = label(grid, "–", 10, True)
+                self.facts[key].grid(row=1, column=index, sticky="w")
+
+            # hasil (muncul setelah selesai)
+            self.result = tk.Frame(box, bg=C["okbg"], highlightthickness=1, highlightbackground=C["border"])
+            self.result.grid(row=5, column=0, sticky="ew", pady=(12, 0))
+            self.result_edge = tk.Frame(self.result, width=5, bg=C["ok"])
+            self.result_edge.pack(side="left", fill="y")
+            body = tk.Frame(self.result, bg=C["okbg"], padx=16, pady=12)
+            body.pack(side="left", fill="both", expand=True)
+            self.result_parts = [body]
+            self.r_title = label(body, "", 14, True, bg="okbg")
+            self.r_sub = label(body, "", 9, True, "text2", bg="okbg")
+            self.r_msg = label(body, "", 10, False, bg="okbg")
+            self.r_steps = label(body, "", 10, False, bg="okbg")
+            for part in (self.r_title, self.r_sub, self.r_msg, self.r_steps):
+                part.pack(fill="x", pady=(0, 4))
+                self.result_parts.append(part)
+            body.bind("<Configure>", lambda e: [w.configure(wraplength=max(e.width - 40, 200))
+                                                for w in (self.r_msg, self.r_steps)])
+            self.r_buttons = tk.Frame(body, bg=C["okbg"])
+            self.r_buttons.pack(fill="x", pady=(6, 0))
+            self.result_parts.append(self.r_buttons)
+            self.copy_button = button(self.r_buttons, "Salin laporan untuk Claude", self.copy_report, True)
+            self.monitor_button = button(self.r_buttons, "Buka dashboard Monitor", self.open_monitor, True)
+            self.open_button = button(self.r_buttons, "Buka file laporan", lambda: open_path(self.report_path))
+            self.retry_button = button(self.r_buttons, "Ulangi", self.start)
+            self.result.grid_remove()
+
+            # log lengkap di jendela terpisah agar jendela utama tetap ringkas
+            self.log_window = tk.Toplevel(root)
+            self.log_window.title("Log lengkap ESP32 Uploader")
+            self.log_window.geometry("820x420")
+            self.log_window.protocol("WM_DELETE_WINDOW", self.log_window.withdraw)
+            self.log_window.withdraw()
+            self.text = scrolledtext.ScrolledText(self.log_window, font=("Consolas", 9), state="disabled",
+                                                  wrap="word", relief="flat")
             self.text.pack(fill="both", expand=True)
+
             self.reset()
             self.refresh()
             root.after(50, self.pump)
+            root.after(1000, self.tick)
             root.after(200, self.first)
 
         # Dipanggil dari thread pekerja: semua lewat antrean ke thread utama.
@@ -552,7 +817,13 @@ def main():
             self.events.put(lambda: self.write(line))
 
         def status(self, message):
-            self.events.put(lambda: self.info.configure(text=message, fg="#1f2933"))
+            self.events.put(lambda: self.show_status(message))
+
+        def progress(self, info):
+            self.events.put(lambda: self.show_progress(info))
+
+        def fact(self, key, value):
+            self.events.put(lambda: self.facts[key].configure(text=value))
 
         def step(self, index, state, detail=""):
             self.events.put(lambda: self.mark(index, state, detail))
@@ -581,7 +852,7 @@ def main():
             window.title(title)
             window.transient(self.root)
             ttk.Label(window, text=message, padding=12, wraplength=420).pack(anchor="w")
-            listing = tk.Listbox(window, width=60, height=min(len(options), 10), font=("", 11))
+            listing = tk.Listbox(window, width=60, height=min(len(options), 10), font=(F, 11))
             listing.insert("end", *options)
             listing.selection_set(0)
             listing.pack(fill="both", expand=True, padx=12)
@@ -609,31 +880,88 @@ def main():
                 pass
             self.root.after(50, self.pump)
 
+        def tick(self):
+            if self.busy and self.started:
+                self.clock.configure(text="Waktu berjalan  " + duration(time.time() - self.started))
+                for index, state in self.step_state.items():
+                    if state == "jalan":
+                        self.cells[index][2].configure(text="berjalan · " + duration(time.time() - self.step_start[index]))
+            self.root.after(1000, self.tick)
+
         def write(self, line):
             self.text.configure(state="normal")
             self.text.insert("end", line + "\n")
             self.text.see("end")
             self.text.configure(state="disabled")
 
+        def show_status(self, message):
+            self.status_label.configure(text=message)
+            self.pct.configure(text="")
+            self.detail.configure(text="")
+            if self.busy and str(self.bar["mode"]) != "indeterminate":
+                self.bar.configure(mode="indeterminate")
+                self.bar.start(12)
+
+        def show_progress(self, info):
+            if str(self.bar["mode"]) != "determinate":
+                self.bar.stop()
+                self.bar.configure(mode="determinate")
+            self.bar["value"] = info["pct"]
+            self.pct.configure(text=f"{info['pct']:.0f}%")
+            if info["kind"] == "unduh":
+                name, now = info["name"].split(":")[-1].split("@")[0], time.time()
+                first = self.rate.get(name)
+                if not first or info["done"] < first[1]:
+                    self.rate[name] = first = (now, info["done"])
+                text = f"Mengunduh {name}  ·  {info['done']:.0f} / {info['total']:.0f} MB"
+                speed = (info["done"] - first[1]) / (now - first[0]) if now - first[0] > 3 else 0
+                if speed > 0:
+                    text += f"  ·  {speed * 1024:.0f} KB/detik  ·  {eta_text((info['total'] - info['done']) / speed)}"
+                self.detail.configure(text=text)
+            else:
+                self.detail.configure(text="Menulis program ke memori ESP32. Jangan cabut kabel.")
+
         def mark(self, index, state, detail=""):
-            suffix = f"   ({detail})" if detail else ""
-            self.rows[index].configure(text=f"{self.MARKS[state]}  {STEPS[index]}{suffix}", fg=self.COLORS[state])
+            bar, title, text = self.cells[index]
+            now = time.time()
+            if state == "jalan":
+                self.step_start[index] = now
+            took = duration(now - self.step_start[index]) if state in ("ok", "gagal") and index in self.step_start else ""
+            self.step_state[index] = state
+            color = C[state]
+            bar.configure(bg=color)
+            title.configure(text=f"{MARKS[state]}  {index + 1}. {STEPS[index]}", fg=C["text"] if state != "gagal" else C["failink"])
+            text.configure(text="  ·  ".join(p for p in (WORDS[state], took, detail) if p))
 
         def reset(self):
             for index in range(len(STEPS)):
                 self.mark(index, "tunggu")
+            self.step_start, self.step_state, self.rate = {}, {}, {}
+            for value in self.facts.values():
+                value.configure(text="–")
             self.text.configure(state="normal")
             self.text.delete("1.0", "end")
             self.text.configure(state="disabled")
+            self.result.grid_remove()
+            self.bar.stop()
+            self.bar.configure(mode="determinate", value=0)
+            self.pct.configure(text="")
+            self.detail.configure(text="")
 
         def refresh(self):
             self.pick_button.configure(state="disabled" if self.busy else "normal")
             self.again_button.configure(state="normal" if self.ino and not self.busy else "disabled")
-            self.report_button.configure(state="normal" if self.report and not self.busy else "disabled")
+
+        def toggle_log(self):
+            self.log_window.deiconify()
+            self.log_window.lift()
 
         def first(self):
-            if len(sys.argv) > 1 and Path(sys.argv[1]).is_file():
-                self.ino = str(Path(sys.argv[1]).resolve())  # file diseret ke ikon
+            if demo:
+                self.ino = str(Path(__file__).with_name("MonitorGas") / "MonitorGas.ino")
+                self.start()
+            elif files and Path(files[0]).is_file():
+                self.ino = str(Path(files[0]).resolve())  # file diseret ke ikon
                 self.start()
             else:
                 self.pick()
@@ -642,40 +970,94 @@ def main():
             path = filedialog.askopenfilename(parent=self.root, title="Pilih program Arduino (.ino)",
                                               filetypes=[("Program Arduino", "*.ino"), ("Semua file", "*.*")])
             if not path:
-                self.info.configure(text="Pilih file .ino untuk mulai.")
+                self.status_label.configure(text="Pilih file .ino untuk mulai.")
                 return
             self.ino = path
             self.start()
 
         def start(self):
             self.reset()
-            self.file.configure(text=Path(self.ino).name)
+            self.file.configure(text="File:  " + str(self.ino))
             if Path(self.ino).suffix.lower() != ".ino":
-                self.info.configure(text="File harus berakhiran .ino.", fg=self.COLORS["gagal"])
+                self.status_label.configure(text="File harus berakhiran .ino. Pilih MonitorGas\\MonitorGas.ino.")
                 self.ino = None
                 self.refresh()
                 return
-            self.busy = True
+            self.busy, self.started = True, time.time()
             self.refresh()
-            self.bar.start(12)
+            self.show_status("Memulai...")
             threading.Thread(target=self.background, daemon=True).start()
 
         def background(self):
-            result = self.worker.job(self.ino)
+            try:
+                result = self.worker.job(self.ino)
+            except Exception as err:  # jaga-jaga: jendela tidak boleh diam tanpa laporan
+                result = (False, f"Kesalahan tak terduga: {type(err).__name__}: {err}", {"File": self.ino})
             self.events.put(lambda: self.finish(*result))
 
         def finish(self, ok, message, report):
             self.busy = False
             self.bar.stop()
+            self.bar.configure(mode="determinate", value=100 if ok else self.bar["value"])
+            self.clock.configure(text="Total waktu  " + duration(time.time() - self.started))
+            log = self.text.get("1.0", "end")
+            args = (ok, message, report, self.worker.sysinfo, self.worker.last_ports, log)
+            self.claude_text = build_report(*args, tail=60)
             try:
-                self.report = save_report(ok, message, report, self.text.get("1.0", "end"))
+                self.report_path = save_report(build_report(*args, tail=100000), ok)
             except OSError as err:
-                self.report = None
+                self.report_path = None
                 self.write(f"Laporan tidak bisa disimpan: {err}")
-            detail = "\n".join(f"{k}: {v}" for k, v in report.items() if k not in ("File", "Paket board"))
-            self.info.configure(text=f"{message}\n\n{detail}", fg=self.COLORS["ok" if ok else "gagal"])
+            self.show_result(ok, message, report)
             self.refresh()
             self.root.bell()
+
+        def show_result(self, ok, message, report):
+            bg = C["okbg"] if ok else C["failbg"]
+            for widget in [self.result, *self.result_parts]:
+                widget.configure(bg=bg)
+            self.result_edge.configure(bg=C["ok"] if ok else C["gagal"])
+            for b in (self.copy_button, self.monitor_button, self.open_button, self.retry_button):
+                b.pack_forget()
+            if ok:
+                self.status_label.configure(text="Selesai.")
+                self.pct.configure(text="100%")
+                self.detail.configure(text="")
+                self.r_title.configure(text="✓  Upload berhasil", fg=C["okink"])
+                self.r_sub.configure(text=f"Verifikasi: {report.get('Verifikasi', '-')}")
+                self.r_msg.configure(text=message)
+                todo = []
+                if report.get("Setelah upload"):
+                    todo.append("Cabut USB, pasang lagi kabel VCC MQ2, lalu colokkan USB lagi.")
+                todo.append("Klik 'Buka dashboard Monitor', lalu klik Hubungkan ESP32.")
+                self.monitor_button.pack(side="left", padx=(0, 8))
+            else:
+                code, title, todo = classify_failure(message)
+                self.status_label.configure(text="Berhenti karena ada masalah.")
+                self.detail.configure(text="")
+                self.r_title.configure(text=f"✕  Upload gagal: {title}", fg=C["failink"])
+                self.r_sub.configure(text=f"KODE: {code}   ·   Gagal di {report.get('Gagal di', '-')}")
+                self.r_msg.configure(text=message)
+                self.copy_button.configure(text="Salin laporan untuk Claude")
+                self.copy_button.pack(side="left", padx=(0, 8))
+            self.r_steps.configure(text="Yang perlu dilakukan:\n" + "\n".join(f"  {i}. {t}" for i, t in enumerate(todo, 1)))
+            if self.report_path:
+                self.open_button.pack(side="left", padx=(0, 8))
+            if not ok:
+                self.retry_button.pack(side="left", padx=(0, 8))
+            self.result.grid()
+
+        def copy_report(self):
+            self.root.clipboard_clear()
+            self.root.clipboard_append(self.claude_text)
+            self.root.update()
+            self.copy_button.configure(text="✓ Tersalin. Tempel (Ctrl+V) ke chat Claude")
+            self.root.after(4000, lambda: self.copy_button.configure(text="Salin laporan untuk Claude"))
+
+        def open_monitor(self):
+            launcher = Path(__file__).with_name("MONITOR-ESP32.bat")
+            page = Path(__file__).with_name("dashboard") / "index.html"
+            open_path(launcher if launcher.is_file() else page)
 
         def close(self):
             if self.busy and not messagebox.askyesno(
